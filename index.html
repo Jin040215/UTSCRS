@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>UTS Programme Recommendation System</title>
+    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+    <meta http-equiv="Pragma" content="no-cache" />
+    <meta http-equiv="Expires" content="0" />
+    <script>
+      (function() {
+        var v = '2'; // Increment this to force client refresh
+        if (localStorage.getItem('app_v') !== v) {
+          localStorage.setItem('app_v', v);
+          // If they are on the base URL, append ?v=... to force a new server fetch
+          if (!window.location.search.includes('v=')) {
+            var separator = window.location.href.indexOf('?') === -1 ? '?' : '&';
+            window.location.replace(window.location.href + separator + 'v=' + v);
+          }
+        }
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
+
