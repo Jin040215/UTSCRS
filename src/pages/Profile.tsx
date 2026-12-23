@@ -1,9 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { collection, query, where, orderBy, getDocs, deleteDoc, doc } from 'firebase/firestore';
+import { collection, query, where, getDocs, deleteDoc, doc } from 'firebase/firestore';
 import { db, auth } from '../services/firebase';
 import { useAuth } from '../contexts/AuthContext';
-import { LogOut, User, Calendar, GraduationCap, Trash2, ArrowLeft } from 'lucide-react';
+import { LogOut, User, Calendar, GraduationCap, Trash2, ArrowLeft, AlertCircle } from 'lucide-react';
 import { motion } from 'motion/react';
 
 export default function Profile() {
@@ -11,34 +11,39 @@ export default function Profile() {
   const navigate = useNavigate();
   const [assessments, setAssessments] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [fetchError, setFetchError] = useState<string | null>(null);
+
+  const fetchHistory = useCallback(async () => {
+    if (!currentUser) return;
+    setLoading(true);
+    setFetchError(null);
+    try {
+      const q = query(
+        collection(db, 'assessments'),
+        where('uid', '==', currentUser.uid)
+      );
+      const snapshot = await getDocs(q);
+      
+      // Sort in JavaScript to avoid needing a Firestore Composite Index
+      const fetchedData = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() as any }));
+      fetchedData.sort((a, b) => {
+        const timeA = a.createdAt?.toMillis ? a.createdAt.toMillis() : 0;
+        const timeB = b.createdAt?.toMillis ? b.createdAt.toMillis() : 0;
+        return timeB - timeA;
+      });
+      
+      setAssessments(fetchedData);
+    } catch (err: any) {
+      console.error("Error fetching history:", err);
+      setFetchError('Unable to load assessment history right now. Please try again.');
+    } finally {
+      setLoading(false);
+    }
+  }, [currentUser]);
 
   useEffect(() => {
-    const fetchHistory = async () => {
-      if (!currentUser) return;
-      try {
-        const q = query(
-          collection(db, 'assessments'),
-          where('uid', '==', currentUser.uid)
-        );
-        const snapshot = await getDocs(q);
-        
-        // Sort in JavaScript to avoid needing a Firestore Composite Index
-        const fetchedData = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() as any }));
-        fetchedData.sort((a, b) => {
-          const timeA = a.createdAt?.toMillis ? a.createdAt.toMillis() : 0;
-          const timeB = b.createdAt?.toMillis ? b.createdAt.toMillis() : 0;
-          return timeB - timeA;
-        });
-        
-        setAssessments(fetchedData);
-      } catch (err) {
-        console.error("Error fetching history:", err);
-      } finally {
-        setLoading(false);
-      }
-    };
     fetchHistory();
-  }, [currentUser]);
+  }, [fetchHistory]);
 
   const handleSignOut = async () => {
     await auth.signOut();
@@ -127,6 +132,14 @@ export default function Profile() {
              <div className="flex justify-center py-12">
                <div className="w-8 h-8 border-4 border-blue-200 border-t-[#001e40] rounded-full animate-spin" />
              </div>
+          ) : fetchError ? (
+            <div className="text-center py-12 bg-red-50 rounded-xl border border-red-200 px-6">
+              <AlertCircle className="w-8 h-8 text-red-500 mx-auto mb-3" />
+              <p className="text-red-700 font-medium">{fetchError}</p>
+              <button onClick={fetchHistory} className="mt-4 px-6 py-2 bg-[#001e40] text-white rounded-lg font-bold">
+                Retry
+              </button>
+            </div>
           ) : assessments.length === 0 ? (
             <div className="text-center py-12 bg-slate-50 rounded-xl border border-dashed border-slate-200">
               <p className="text-slate-500">You haven't completed any assessments yet.</p>

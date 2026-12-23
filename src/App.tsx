@@ -17,7 +17,7 @@ import { PersonalityScores, Recommendation, UserData } from './types';
 import { useLanguage } from './contexts/LanguageContext';
 import { useAuth } from './contexts/AuthContext';
 import { doc, setDoc, serverTimestamp, collection, getDocs } from 'firebase/firestore';
-import { db } from './services/firebase';
+import { auth, db } from './services/firebase';
 import { ContactModal } from './components/ui/ContactModal';
 import { PrivacyPolicyModal } from './components/ui/PrivacyPolicyModal';
 
@@ -53,42 +53,44 @@ export default function App() {
     setUserData(data);
     if (scores) {
       setIsLoading(true);
-      
+
+      let dynamicCourses: any[] = [];
       try {
         // Fetch dynamic course thresholds from Admin Firestore
         const coursesCol = collection(db, 'courses');
         const courseSnapshot = await getDocs(coursesCol);
-        let dynamicCourses = courseSnapshot.docs.map(d => d.data() as any);
-        
-        // Fallback to local data if database is empty
-        if (dynamicCourses.length === 0) {
-          const { courses: localCourses } = await import('./data/courses');
-          dynamicCourses = localCourses;
-        }
-
-        const recs = getManhattanRecommendations(scores, dynamicCourses);
-        setRecommendations(recs);
-      
-        try {
-          if (currentUser) {
-            // Authenticated Student Flow: Save to Firestore
-            const newDocRef = doc(collection(db, 'assessments'));
-            await setDoc(newDocRef, {
-              uid: currentUser.uid,
-              displayName: currentUser.displayName || 'Unknown Student',
-              demographics: data,
-              oceanScores: scores,
-              topMatch: recs[0],
-              top3Matches: recs.slice(0, 3),
-              suitabilityPercentage: recs[0].matchPercentage,
-              createdAt: serverTimestamp()
-            });
-          }
-        } catch (error) {
-          console.error("Error saving assessment to Firestore:", error);
-        }
+        dynamicCourses = courseSnapshot.docs.map(d => d.data() as any);
       } catch (fetchError) {
         console.error("Error fetching dynamic courses:", fetchError);
+      }
+
+      // Fallback to local data if database is empty or unreachable
+      if (dynamicCourses.length === 0) {
+        const { courses: localCourses } = await import('./data/courses');
+        dynamicCourses = localCourses;
+      }
+
+      const recs = getManhattanRecommendations(scores, dynamicCourses);
+      setRecommendations(recs);
+
+      try {
+        const activeUser = currentUser || auth.currentUser;
+        if (activeUser && recs.length > 0) {
+          // Authenticated Student Flow: Save to Firestore
+          const newDocRef = doc(collection(db, 'assessments'));
+          await setDoc(newDocRef, {
+            uid: activeUser.uid,
+            displayName: activeUser.displayName || 'Unknown Student',
+            demographics: data,
+            oceanScores: scores,
+            topMatch: recs[0],
+            top3Matches: recs.slice(0, 3),
+            suitabilityPercentage: recs[0].matchPercentage,
+            createdAt: serverTimestamp()
+          });
+        }
+      } catch (error) {
+        console.error("Error saving assessment to Firestore:", error);
       }
       
       // Simulate "AI Analysis" time

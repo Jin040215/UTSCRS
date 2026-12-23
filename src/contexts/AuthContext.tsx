@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useEffect, useState, ReactNode } from 'react';
 import { User, onAuthStateChanged } from 'firebase/auth';
 import { auth } from '../services/firebase';
+import { checkGoogleRedirectResult } from '../services/auth';
 
 interface AuthContextType {
   currentUser: User | null;
@@ -29,6 +30,8 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
       setLoading(false);
       return;
     }
+
+    void checkGoogleRedirectResult();
 
     const unsubscribe = onAuthStateChanged(auth, (user) => {
       setCurrentUser(user);

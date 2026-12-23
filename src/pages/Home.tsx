@@ -1,10 +1,37 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { ArrowRight, Brain, Target, BarChart3, GraduationCap, X, User, Phone, ShieldCheck } from 'lucide-react';
+import { ArrowRight, Brain, GraduationCap, X, User, Phone, ShieldCheck, AlertCircle } from 'lucide-react';
 import { useLanguage } from '../contexts/LanguageContext';
-import { signInWithGoogle } from '../services/auth';
+import { ensureUserProfile, signInWithGoogle, signInWithGoogleRedirect } from '../services/auth';
+import { auth } from '../services/firebase';
 import { useAuth } from '../contexts/AuthContext';
 import { BigFiveModel } from '../components/ui/BigFiveModel';
+
+const PENDING_START_KEY = 'utscrs_pending_start_assessment';
+
+const setPendingStart = () => {
+  try {
+    sessionStorage.setItem(PENDING_START_KEY, '1');
+  } catch {
+    // Ignore storage errors in restricted browsers
+  }
+};
+
+const hasPendingStart = () => {
+  try {
+    return sessionStorage.getItem(PENDING_START_KEY) === '1';
+  } catch {
+    return false;
+  }
+};
+
+const clearPendingStart = () => {
+  try {
+    sessionStorage.removeItem(PENDING_START_KEY);
+  } catch {
+    // Ignore storage errors in restricted browsers
+  }
+};
 
 const BACKGROUND_IMAGES = [
   {
@@ -30,9 +57,32 @@ export default function Home({ onStart, onOpenContact, onOpenPrivacy }: HomeProp
   const { currentUser } = useAuth();
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [isAuthenticating, setIsAuthenticating] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
   const [showDirectPhone, setShowDirectPhone] = useState(false);
   const [bgIndex, setBgIndex] = useState(0);
   const [touchStartX, setTouchStartX] = useState<number | null>(null);
+  const hasStartedRef = useRef(false);
+  const onStartRef = useRef(onStart);
+  onStartRef.current = onStart;
+
+  const proceedToAssessment = useCallback(() => {
+    if (hasStartedRef.current) return;
+    hasStartedRef.current = true;
+    clearPendingStart();
+    setShowAuthModal(false);
+    setIsAuthenticating(false);
+    setAuthError(null);
+    onStartRef.current();
+  }, []);
+
+  // Automatically continue to the questionnaire if the user authenticates while the modal is open
+  // or returns from a Google redirect sign-in.
+  useEffect(() => {
+    if (currentUser && (showAuthModal || hasPendingStart())) {
+      void ensureUserProfile(currentUser);
+      proceedToAssessment();
+    }
+  }, [currentUser, showAuthModal, proceedToAssessment]);
 
   // Auto-swipe every 10 seconds
   useEffect(() => {
@@ -62,12 +112,61 @@ export default function Home({ onStart, onOpenContact, onOpenPrivacy }: HomeProp
   };
 
   const handleGoogleSignIn = async () => {
+    const existingUser = currentUser || auth.currentUser;
+    if (existingUser) {
+      void ensureUserProfile(existingUser);
+      proceedToAssessment();
+      return;
+    }
+
     setIsAuthenticating(true);
+    setAuthError(null);
+    setPendingStart();
+
     try {
-      await signInWithGoogle();
-      setShowAuthModal(false);
-      onStart();
-    } catch (error) {
+      const user = await signInWithGoogle();
+      if (user) {
+        proceedToAssessment();
+      }
+    } catch (error: any) {
+      // On mobile browsers, popup messaging may fail even after auth succeeded
+      if (auth.currentUser) {
+        void ensureUserProfile(auth.currentUser);
+        proceedToAssessment();
+        return;
+      }
+
+      if (error?.code === 'auth/popup-blocked') {
+        try {
+          await signInWithGoogleRedirect();
+          return;
+        } catch (redirectError) {
+          console.error('Google redirect sign-in failed', redirectError);
+        }
+      }
+
+      clearPendingStart();
+
+      if (
+        error?.code === 'auth/popup-closed-by-user' ||
+        error?.code === 'auth/cancelled-popup-request'
+      ) {
+        setAuthError(
+          language === 'zh'
+            ? '登录窗口已关闭，请重试或选择以访客身份继续。'
+            : language === 'ms'
+            ? 'Tetingkap log masuk ditutup. Sila cuba lagi atau teruskan sebagai tetamu.'
+            : 'Sign-in window was closed before completing. Please try again or continue as guest.'
+        );
+      } else {
+        setAuthError(
+          language === 'zh'
+            ? 'Google 登录未能完成，请重试或选择以访客身份继续。'
+            : language === 'ms'
+            ? 'Log masuk Google gagal diselesaikan. Sila cuba lagi atau teruskan sebagai tetamu.'
+            : 'Google sign-in could not be completed. Please try again or continue as guest.'
+        );
+      }
       console.error('Google Sign-in failed', error);
     } finally {
       setIsAuthenticating(false);
@@ -146,9 +245,10 @@ export default function Home({ onStart, onOpenContact, onOpenPrivacy }: HomeProp
           >
             <button
               onClick={() => {
-                if (currentUser) {
-                  onStart();
+                if (currentUser || auth.currentUser) {
+                  proceedToAssessment();
                 } else {
+                  setAuthError(null);
                   setShowAuthModal(true);
                 }
               }}
@@ -310,7 +410,11 @@ export default function Home({ onStart, onOpenContact, onOpenPrivacy }: HomeProp
               className="bg-white rounded-2xl shadow-2xl w-full max-w-md overflow-hidden relative"
             >
               <button 
-                onClick={() => setShowAuthModal(false)}
+                onClick={() => {
+                  clearPendingStart();
+                  setAuthError(null);
+                  setShowAuthModal(false);
+                }}
                 className="absolute top-4 right-4 p-2 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-full transition-colors"
               >
                 <X className="w-5 h-5" />
@@ -326,9 +430,16 @@ export default function Home({ onStart, onOpenContact, onOpenPrivacy }: HomeProp
                 <h3 className="text-2xl font-headline font-bold text-center text-[#001e40] mb-2">
                   Welcome to UTSCRS
                 </h3>
-                <p className="text-center text-slate-500 mb-8 font-body">
+                <p className="text-center text-slate-500 mb-6 font-body">
                   Choose how you'd like to proceed with the personality assessment.
                 </p>
+
+                {authError && (
+                  <div className="mb-5 p-3.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-medium flex items-start gap-2.5">
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-500" />
+                    <span>{authError}</span>
+                  </div>
+                )}
 
                 <div className="space-y-4">
                   <button
@@ -365,10 +476,7 @@ export default function Home({ onStart, onOpenContact, onOpenPrivacy }: HomeProp
                   </div>
 
                   <button
-                    onClick={() => {
-                      setShowAuthModal(false);
-                      onStart();
-                    }}
+                    onClick={proceedToAssessment}
                     disabled={isAuthenticating}
                     className="w-full flex items-center justify-center gap-3 px-6 py-4 bg-[#f8f9fa] border border-transparent text-[#001e40] rounded-xl font-bold hover:bg-slate-100 hover:border-slate-200 transition-all active:scale-[0.98] shadow-sm disabled:opacity-50 disabled:pointer-events-none"
                   >
